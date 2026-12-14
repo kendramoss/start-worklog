@@ -1,0 +1,97 @@
+# start-worklog
+
+A [Claude Code](https://claude.com/claude-code) skill that starts your day. Type `/start-worklog` to see where you left off, and what is done and not done for yesterday, this week and this month.
+
+It is like `/recap`, but for days and across all your projects instead of one session.
+
+## Example
+
+This example is made up.
+
+```
+Recap: You were fixing card errors in the shop checkout. Next: get the tests on #52 passing.
+
+Start here
+- Shop: #52 has failing checks
+- Docs: Sam is waiting for your review of #18
+
+Yesterday · Mon 9 Mar
+Done (5)
+- Shop: checkout rebuilt, with clearer card errors (#48, #50)
+
+Not done (2)
+- Shop: #52 save the cart between visits, checks failing
+- Docs: 2 commits not pushed
+
+Earlier this week · 3 Mar – 8 Mar
+...
+
+Earlier this month · 8 Feb – 2 Mar
+...
+```
+
+## Install
+
+You need [Node.js](https://nodejs.org) 20 or newer, Git, and the [GitHub CLI](https://cli.github.com), signed in with `gh auth login`.
+
+```
+git clone https://github.com/kendramoss/start-worklog ~/.claude/skills/start-worklog
+```
+
+Then start a new Claude Code session and type `/start-worklog`.
+
+You can add a word to see less: `/start-worklog yesterday`, `/start-worklog week`, `/start-worklog month`, or a project name.
+
+To update, run `git pull` in that folder.
+
+## What it reads
+
+| | Source |
+|---|---|
+| **Done** | Your merged pull requests, issues you closed or were assigned, and commits in repos where you work without pull requests |
+| **Not done** | Your open pull requests and issues, changed files you have not committed, and commits you have not pushed |
+| **Where you left off** | Recaps that Claude Code already saved on your computer |
+
+- Each item appears once. The periods do not overlap: "this week" is the 7 days before today, without yesterday, and "this month" is the 30 days before today, without that week.
+- An open item is listed under the day it was last changed on GitHub.
+- An issue closed by one of your pull requests counts as part of that pull request.
+- Issues closed as "not planned" or "duplicate" do not count as done.
+- Recaps appear only if Claude Code's recaps setting is on (`/config`).
+
+## Settings
+
+Settings are optional. Create `~/.claude/start-worklog.json`:
+
+```json
+{
+  "users": ["my-login", "my-second-login"],
+  "skip": ["some-organisation", "my-login/old-repo"],
+  "names": { "my-login/shop-frontend-v2": "Shop" },
+  "folders": ["~", "~/code"],
+  "recaps": true
+}
+```
+
+| Setting | Meaning | If you leave it out |
+|---|---|---|
+| `users` | GitHub accounts that are you | The account `gh` is signed in with |
+| `skip` | Owners or repos to leave out | Nothing is left out |
+| `names` | Names to show instead of repo names | The repo name |
+| `folders` | Where to look for local repos, up to two folders deep | Your home folder |
+| `recaps` | Read Claude Code's saved recaps | `true` |
+
+## Privacy
+
+The script only reads. It sends search queries to GitHub through `gh` and nothing to any other service. Its output, which includes titles from your private repos and your recaps, goes into your Claude Code session so Claude can summarise it. Nothing is saved.
+
+## Without Claude
+
+```
+node scripts/start-worklog.mjs
+```
+
+prints the same data as plain text. Run the tests with `node --test`.
+
+## Licence
+
+MIT
