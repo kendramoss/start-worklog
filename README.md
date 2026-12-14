@@ -48,7 +48,7 @@ To update, run `git pull` in that folder.
 
 | | Source |
 |---|---|
-| **Done** | Your merged pull requests, issues you closed or were assigned, and commits in repos where you work without pull requests |
+| **Done** | Your merged pull requests, issues you closed or were assigned, and commits you made without a pull request |
 | **Not done** | Your open pull requests and issues, changed files you have not committed, and commits you have not pushed |
 | **Where you left off** | Recaps that Claude Code already saved on your computer |
 
@@ -56,6 +56,7 @@ To update, run `git pull` in that folder.
 - An open item is listed under the day it was last changed on GitHub.
 - An issue closed by one of your pull requests counts as part of that pull request.
 - Issues closed as "not planned" or "duplicate" do not count as done.
+- Local folders are checked on their current branch only.
 - Recaps appear only if Claude Code's recaps setting is on (`/config`).
 
 ## Settings
@@ -75,7 +76,7 @@ Settings are optional. Create `~/.claude/start-worklog.json`:
 | Setting | Meaning | If you leave it out |
 |---|---|---|
 | `users` | GitHub accounts that are you | The account `gh` is signed in with |
-| `skip` | Owners or repos to leave out | Nothing is left out |
+| `skip` | Owners or repos to leave out. Recaps from sessions started inside those repos are left out too | Nothing is left out |
 | `names` | Names to show instead of repo names | The repo name |
 | `folders` | Where to look for local repos, up to two folders deep | Your home folder |
 | `recaps` | Read Claude Code's saved recaps | `true` |

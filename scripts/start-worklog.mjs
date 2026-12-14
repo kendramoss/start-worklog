@@ -4,7 +4,7 @@
 import { execFile } from "node:child_process";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, join, resolve } from "node:path";
 import * as lib from "./lib.mjs";
 
 const now = new Date();
@@ -14,10 +14,11 @@ const problems = [];
 const claudeDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 const configPath = process.env.START_WORKLOG_CONFIG || join(claudeDir, "start-worklog.json");
 
-const config = { users: [], skip: [], names: {}, folders: [homedir()], recaps: true };
+let config = lib.readConfig({}).config;
 try {
-  const text = await readFile(configPath, "utf8");
-  Object.assign(config, JSON.parse(text.replace(/^\uFEFF/, "")));
+  const result = lib.readConfig(JSON.parse((await readFile(configPath, "utf8")).replace(/^\uFEFF/, "")));
+  config = result.config;
+  problems.push(...result.problems.map((p) => `Settings file ${configPath}: ${p}`));
 } catch (e) {
   if (e.code !== "ENOENT") problems.push(`Settings file ${configPath}: ${e.message}`);
 }
@@ -110,35 +111,62 @@ async function readCommits(users) {
       .filter((r) => new Date(r.pushedAt) >= monthStart && !lib.isSkipped(r.nameWithOwner, config.skip));
     const week = weekStart.toISOString();
     const before = new Date(weekStart.getTime() - 1000).toISOString();
-    await Promise.all(repos.map(async ({ nameWithOwner: repo }) => {
+    const readRepo = async (repo) => {
       const [owner, name] = repo.split("/");
       const histories = ids.map((id, i) => `
-        w${i}:history(first:100,since:"${week}",author:{id:"${id}"}){totalCount nodes{messageHeadline committedDate url parents{totalCount}}}
+        w${i}:history(first:100,since:"${week}",author:{id:"${id}"}){totalCount
+          nodes{messageHeadline committedDate parents{totalCount} associatedPullRequests(first:5){nodes{mergedAt}}}}
         m${i}:history(since:"${monthStart.toISOString()}",until:"${before}",author:{id:"${id}"}){totalCount}`).join("");
       const r = await gh(["graphql", "-f", `query={repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){
-        url defaultBranchRef{target{...on Commit{${histories}}}}}}`]);
+        defaultBranchRef{target{...on Commit{${histories}}}}}}`]);
       const target = r.data.repository?.defaultBranchRef?.target;
       if (!target) return;
       for (let i = 0; i < ids.length; i++) {
         const recent = target[`w${i}`];
+        const older = target[`m${i}`];
+        if (!recent || !older) throw new Error("GitHub did not return the commit history");
         if (recent.totalCount > 100) problems.push(`${repo}: only the newest 100 of ${recent.totalCount} commits this week were read`);
         for (const c of recent.nodes) {
-          if (c.parents.totalCount < 2) found.push({ repo, at: c.committedDate, title: c.messageHeadline, url: c.url });
+          if (c.parents.totalCount > 1) continue;
+          const inPr = c.associatedPullRequests?.nodes?.some((p) => p.mergedAt) ?? false;
+          found.push({ repo, at: c.committedDate, title: c.messageHeadline, inPr });
         }
-        const count = target[`m${i}`].totalCount;
-        if (count) found.push({ repo, at: before, count, title: `${count} commit${count === 1 ? "" : "s"}`, url: `${r.data.repository.url}/commits` });
+        const count = older.totalCount;
+        if (count) found.push({ repo, at: before, count, title: `${count} commit${count === 1 ? "" : "s"}` });
       }
-    }));
+    };
+    // One repo that cannot be read must not hide the others.
+    await Promise.all(repos.map(({ nameWithOwner: repo }) =>
+      readRepo(repo).catch((e) => problems.push(`Commits in ${repo}: ${e.message}`))));
   } catch (e) {
     problems.push(`Commits: ${e.message}`);
   }
   return found;
 }
 
-const project = (repo) => config.names[repo] ?? repo.split("/").at(-1);
+/** GitHub works out merge conflicts only when asked, and first answers "UNKNOWN". Ask again for those. */
+async function settleMergeState(prs) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const unknown = prs.filter((p) => p.mergeable === "UNKNOWN");
+    if (!unknown.length) return;
+    await new Promise((go) => setTimeout(go, 1500));
+    try {
+      const fields = unknown.slice(0, 50).map((p, i) => {
+        const [owner, name] = p.repository.nameWithOwner.split("/");
+        return `p${i}:repository(owner:${JSON.stringify(owner)},name:${JSON.stringify(name)}){pullRequest(number:${p.number}){mergeable}}`;
+      });
+      const { data } = await gh(["graphql", "-f", `query={${fields.join(" ")}}`]);
+      unknown.slice(0, 50).forEach((p, i) => { p.mergeable = data[`p${i}`]?.pullRequest?.mergeable ?? p.mergeable; });
+    } catch (e) {
+      problems.push(`Merge conflicts: ${e.message}`);
+      return;
+    }
+  }
+}
+
 const toItem = (kind, at) => (n) => ({
   kind, at: n[at], number: n.number, title: n.title, url: n.url,
-  project: project(n.repository.nameWithOwner), flags: kind === "pr" && at === "updatedAt" ? lib.prFlags(n) : [],
+  repo: n.repository.nameWithOwner, flags: kind === "pr" && at === "updatedAt" ? lib.prFlags(n) : [],
 });
 
 async function github() {
@@ -174,8 +202,8 @@ async function github() {
     readCommits(users),
   ]);
 
-  const commits = lib.commitsWithoutPrs(allCommits, merged, lib.periods(now))
-    .map((c) => ({ ...c, kind: "commit", project: project(c.repo) }));
+  await settleMergeState(openPrs);
+  const commits = lib.commitsWithoutPrs(allCommits, merged, lib.periods(now)).map((c) => ({ ...c, kind: "commit" }));
 
   const issues = lib.dropIssuesCoveredByPrs(lib.myFinishedIssues(closed, users), merged);
   return {
@@ -193,19 +221,31 @@ const subfolders = async (dir) => {
   } catch { return []; }
 };
 
+const repoOf = (remote) => remote?.trim().match(/[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/)?.[1];
+
+// A repo's own settings can name programs for Git to run. Turn those off: these folders may hold downloaded code.
+const SAFE_GIT = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "log.showSignature=false"];
+const gitIn = async (dir, ...args) => {
+  const r = await gitLimit(() => run("git", [...SAFE_GIT, "-C", dir, ...args], 15000));
+  return r.error ? null : r.stdout;
+};
+
 /** Work that exists only on this computer: changed files and commits that were never pushed. */
 async function localWork() {
-  const roots = config.folders.map((f) => f.replace(/^~(?=$|[\\/])/, homedir()));
+  const roots = config.folders.map((f) => resolve(f.replace(/^~(?=$|[\\/])/, homedir())));
   const level1 = (await Promise.all(roots.map(subfolders))).flat();
   const dirs = [...new Set([...roots, ...level1, ...(await Promise.all(level1.map(subfolders))).flat()])];
   const found = await Promise.all(dirs.map(async (dir) => {
     if (!(await stat(join(dir, ".git")).catch(() => null))) return [];
-    const git = async (...args) => {
-      const r = await gitLimit(() => run("git", ["--no-optional-locks", "-C", dir, ...args], 15000));
-      return r.error ? null : r.stdout;
-    };
+    const git = (...args) => gitIn(dir, ...args);
+    // "git status" runs the filter programs a repo sets for itself. Git LFS is the only one trusted here.
+    const filters = ((await git("config", "--show-scope", "--get-regexp", "^filter\\..*\\.(clean|process)$")) ?? "").split("\n");
+    if (filters.some((l) => /^(local|worktree)\t/.test(l) && !/^\w+\tfilter\.lfs\.(clean git-lfs clean -- %f|process git-lfs filter-process)$/.test(l))) {
+      problems.push(`Local folder ${dir}: not checked, because its Git settings run a filter program`);
+      return [];
+    }
     const [status, unpushed, remote] = await Promise.all([
-      git("status", "--porcelain", "-z", "--no-renames"),
+      git("status", "--porcelain", "-z", "--no-renames", "--ignore-submodules=dirty"),
       git("log", "HEAD", "--not", "--remotes", "--format=%cI"),
       git("remote", "get-url", "origin"),
     ]);
@@ -213,7 +253,7 @@ async function localWork() {
       problems.push(`Local folder ${dir}: git status failed`);
       return [];
     }
-    const repo = remote?.trim().match(/[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/)?.[1];
+    const repo = repoOf(remote);
     if (repo && lib.isSkipped(repo, config.skip)) return [];
     const files = status.split("\0").filter(Boolean);
     const commits = remote ? (unpushed ?? "").split("\n").filter(Boolean) : [];
@@ -227,7 +267,7 @@ async function localWork() {
       commits.length && `${commits.length} commit${commits.length === 1 ? "" : "s"} not pushed`,
     ].filter(Boolean);
     return [{ kind: "local", at: new Date(last).toISOString(), title: `${parts.join(", ")} in ${dir}`,
-      project: repo ? project(repo) : basename(dir), flags: commits.length ? ["not pushed"] : [] }];
+      repo: repo ?? basename(dir), flags: commits.length ? ["not pushed"] : [] }];
   }));
   return found.flat();
 }
@@ -259,7 +299,7 @@ async function sessionRecaps() {
         if (!recaps.length) continue;
         const name = linesWith('"type":"custom-title"').at(-1)?.customTitle ?? linesWith('"type":"ai-title"').at(-1)?.aiTitle;
         for (const r of recaps) {
-          found.push({ at: r.timestamp, session: file, title: name ?? "Untitled session",
+          found.push({ at: r.timestamp, session: file, cwd: r.cwd, title: name ?? "Untitled session",
             text: String(r.content).replace(/\s*\([^()]*\/config\)\s*$/, "") });
         }
       } catch (e) {
@@ -267,7 +307,13 @@ async function sessionRecaps() {
       }
     }
   }
-  return found;
+  if (!config.skip.length) return found;
+  const skipped = new Set();
+  await Promise.all([...new Set(found.map((r) => r.cwd).filter(Boolean))].map(async (cwd) => {
+    const repo = repoOf(await gitIn(cwd, "remote", "get-url", "origin"));
+    if (repo && lib.isSkipped(repo, config.skip)) skipped.add(cwd);
+  }));
+  return found.filter((r) => !skipped.has(r.cwd));
 }
 
 const guard = (name, job, empty) => job().catch((e) => (problems.push(`${name}: ${e.message}`), empty));
@@ -276,6 +322,10 @@ const [hub, local, recaps] = await Promise.all([
   guard("Local folders", localWork, []),
   guard("Session recaps", sessionRecaps, []),
 ]);
+
+const all = [...hub.done, ...hub.open, ...hub.reviews, ...local];
+const names = lib.projectNames(all.map((i) => i.repo), config.names);
+for (const i of all) i.project = names.get(i.repo);
 
 console.log(lib.render({
   now, done: hub.done, open: [...hub.open, ...local], reviews: hub.reviews, recaps,

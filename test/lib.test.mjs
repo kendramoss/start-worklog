@@ -54,10 +54,26 @@ test("an issue closed by a listed pull request is not counted twice", () => {
   assert.deepEqual(left.map((i) => i.number), [2]);
 });
 
-test("commits are hidden only in the period where a pull request was merged", () => {
-  const prs = [{ mergedAt: at(9), repository: { nameWithOwner: "a/b" } }];
-  const commits = [{ repo: "a/b", at: at(9) }, { repo: "a/b", at: at(5) }, { repo: "a/c", at: at(9) }];
-  assert.deepEqual(lib.commitsWithoutPrs(commits, prs, lib.periods(now)), commits.slice(1));
+test("commits from merged pull requests are hidden, direct ones are kept", () => {
+  const prs = [{ mergedAt: at(1), repository: { nameWithOwner: "a/b" } }];
+  const commits = [
+    { repo: "a/b", at: at(9), inPr: true }, { repo: "a/b", at: at(9), inPr: false },
+    { repo: "a/b", at: at(1), count: 5 }, { repo: "a/c", at: at(1), count: 5 },
+  ];
+  assert.deepEqual(lib.commitsWithoutPrs(commits, prs, lib.periods(now)), [commits[1], commits[3]]);
+});
+
+test("wrong settings are reported and do not stop the worklog", () => {
+  const { config, problems } = lib.readConfig({ skip: "acme", users: [1], names: null, folder: "~", recaps: false });
+  assert.deepEqual(config, { users: [], skip: ["acme"], names: {}, folders: ["~"], recaps: false });
+  assert.equal(problems.length, 3);
+  assert.deepEqual(lib.readConfig(null).problems, ["must be a JSON object"]);
+  assert.deepEqual(lib.readConfig({}).problems, []);
+});
+
+test("repos that share a name stay separate", () => {
+  const n = lib.projectNames(["a/api", "b/api", "a/shop", "a/web"], { "A/Shop": "Shop" });
+  assert.deepEqual([...n.values()], ["a/api", "b/api", "Shop", "web"]);
 });
 
 test("pull request flags", () => {
@@ -87,6 +103,16 @@ test("a commit entry can stand for many commits", () => {
 test("an empty yesterday points to the last day with finished work", () => {
   const text = lib.render({ now, done: [item({ at: at(6) })], open: [] });
   assert.match(text, /Nothing finished yesterday\. Last day with finished work: Fri 6 Mar/);
+});
+
+test("a commit count is never used as the last day with finished work", () => {
+  const text = lib.render({ now, open: [], done: [item({ kind: "commit", count: 40, at: at(2) }), item({ at: at(1) })] });
+  assert.match(text, /Last day with finished work: Sun 1 Mar/);
+});
+
+test("today's recaps are shown even if nothing else happened today", () => {
+  const recaps = ["one", "two"].map((s, i) => ({ at: at(10, 7 + i), session: s, title: s, text: `text ${s}` }));
+  assert.match(lib.render({ now, done: [], open: [], recaps }), /TODAY SO FAR[\s\S]*text one/);
 });
 
 test("the newest recap is where the user left off, one per session", () => {

@@ -68,10 +68,44 @@ export function dropIssuesCoveredByPrs(issues, prs) {
   return issues.filter((i) => !covered.has(`${i.repository.nameWithOwner}#${i.number}`));
 }
 
-/** Keep commits only where no pull request was merged in the same repo and period; otherwise they repeat the same work. */
+/**
+ * Keep only commits made outside pull requests; the others repeat the same work.
+ * Older commits are known only as a count per repo, so a count is dropped if a pull request was merged there in that period.
+ */
 export function commitsWithoutPrs(commits, prs, list) {
   const covered = new Set(prs.map((p) => `${periodOf(p.mergedAt, list)}|${p.repository.nameWithOwner}`));
-  return commits.filter((c) => !covered.has(`${periodOf(c.at, list)}|${c.repo}`));
+  return commits.filter((c) => (c.count ? !covered.has(`${periodOf(c.at, list)}|${c.repo}`) : !c.inPr));
+}
+
+/** Check the settings. A wrong value is reported and its default used, so one typo does not stop the worklog. */
+export function readConfig(raw) {
+  const config = { users: [], skip: [], names: {}, folders: ["~"], recaps: true };
+  const problems = [];
+  const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+  const isList = (v) => Array.isArray(v) && v.every((x) => typeof x === "string" && x.trim());
+  const checks = {
+    users: [isList, "a list of names"], skip: [isList, "a list of names"], folders: [isList, "a list of folders"],
+    names: [(v) => isObject(v) && Object.values(v).every((x) => typeof x === "string"), "pairs of repo and name"],
+    recaps: [(v) => typeof v === "boolean", "true or false"],
+  };
+  if (!isObject(raw)) return { config, problems: ["must be a JSON object"] };
+  for (const [key, value] of Object.entries(raw)) {
+    if (!Object.hasOwn(checks, key)) problems.push(`"${key}" is not a setting`);
+    // A single name is clear enough: treat it as a list of one.
+    else if (Array.isArray(config[key]) && isList([value])) config[key] = [value];
+    else if (checks[key][0](value)) config[key] = value;
+    else problems.push(`"${key}" must be ${checks[key][1]}`);
+  }
+  return { config, problems };
+}
+
+/** Name to show for each repo: the one from settings, else the repo name, with the owner if two repos share it. */
+export function projectNames(repos, names = {}) {
+  const chosen = new Map(Object.entries(names).map(([k, v]) => [lower(k), v]));
+  const short = (r) => r.split("/").at(-1);
+  const unique = [...new Map(repos.map((r) => [lower(r), r])).values()];
+  const clashes = (r) => unique.filter((x) => x.includes("/") && lower(short(x)) === lower(short(r))).length > 1;
+  return new Map(repos.map((r) => [r, chosen.get(lower(r)) ?? (clashes(r) ? r : short(r))]));
 }
 
 export function prFlags(pr) {
@@ -168,10 +202,11 @@ export function render({ now, done, open, reviews = [], recaps = [], problems = 
     const d = inPeriod(done, p.key);
     const o = inPeriod(open, p.key);
     const r = p.key === "month" ? [] : left.slice(1).filter((x) => periodOf(x.at, list) === p.key);
-    if (p.key === "today" && !d.length && !o.length) continue;
+    if (p.key === "today" && !d.length && !o.length && !r.length) continue;
     out.push("", `== ${p.title} ==`);
     if (p.key === "yesterday" && !d.length) {
-      const last = done.map((i) => i.at).filter((at) => new Date(at) < p.from).sort().at(-1);
+      // An older commit count has no exact day, so it cannot be the last day.
+      const last = done.filter((i) => !i.count).map((i) => i.at).filter((at) => new Date(at) < p.from).sort().at(-1);
       if (last) out.push(`(Nothing finished yesterday. Last day with finished work: ${dayLabel(new Date(last), true)})`);
     }
     out.push(`DONE (${total(d)})`, ...renderList(d, LIMITS[p.key]));
