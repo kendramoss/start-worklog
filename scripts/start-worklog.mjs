@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Collects the last 30 days of work and prints it as text. Read-only: it never
 // changes a repo, and it sends nothing anywhere except search queries to GitHub.
-import { execFile } from "node:child_process";
-import { readFile, readdir, stat } from "node:fs/promises";
+import { execFile, spawn } from "node:child_process";
+import { open, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import * as lib from "./lib.mjs";
 
 const now = new Date();
@@ -316,18 +317,72 @@ async function sessionRecaps() {
   return found.filter((r) => !skipped.has(r.cwd));
 }
 
-const guard = (name, job, empty) => job().catch((e) => (problems.push(`${name}: ${e.message}`), empty));
-const [hub, local, recaps] = await Promise.all([
-  guard("GitHub", github, { done: [], open: [], reviews: [] }),
-  guard("Local folders", localWork, []),
-  guard("Session recaps", sessionRecaps, []),
-]);
+async function collect() {
+  const guard = (name, job, empty) => job().catch((e) => (problems.push(`${name}: ${e.message}`), empty));
+  const [hub, local, recaps] = await Promise.all([
+    guard("GitHub", github, { done: [], open: [], reviews: [] }),
+    guard("Local folders", localWork, []),
+    guard("Session recaps", sessionRecaps, []),
+  ]);
 
-const all = [...hub.done, ...hub.open, ...hub.reviews, ...local];
-const names = lib.projectNames(all.map((i) => i.repo), config.names);
-for (const i of all) i.project = names.get(i.repo);
+  const all = [...hub.done, ...hub.open, ...hub.reviews, ...local];
+  const names = lib.projectNames(all.map((i) => i.repo), config.names);
+  for (const i of all) i.project = names.get(i.repo);
 
-console.log(lib.render({
-  now, done: hub.done, open: [...hub.open, ...local], reviews: hub.reviews, recaps,
-  problems: [...new Set(problems)],
-}));
+  return lib.render({
+    now, done: hub.done, open: [...hub.open, ...local], reviews: hub.reviews, recaps,
+    problems: [...new Set(problems)],
+  });
+}
+
+// Collecting takes several seconds, so the last result is saved and shown at once while a fresh one is made.
+// Plain run: show the saved result if it is fresh, else collect now.
+// --refresh: collect and save, print nothing. --warm: start a --refresh in the background and return at once.
+// --live: always collect now.
+const savedPath = join(claudeDir, "start-worklog-saved.txt");
+const lockPath = `${savedPath}.lock`;
+const mtime = async (path) => (await stat(path).catch(() => null))?.mtimeMs ?? 0;
+const fresh = async (maxAgeMs) => lib.savedIsFresh({
+  savedAt: await mtime(savedPath), settingsChangedAt: await mtime(configPath), now, maxAgeMs,
+});
+
+function refreshInBackground() {
+  spawn(process.execPath, [fileURLToPath(import.meta.url), "--refresh"], {
+    detached: true, stdio: "ignore", windowsHide: true,
+  }).unref();
+}
+
+async function refresh() {
+  // Only one refresh at a time. A lock left by a crashed run is ignored after 2 minutes.
+  const lockedAt = await mtime(lockPath);
+  if (lockedAt && now.getTime() - lockedAt < 2 * 60000) return;
+  if (lockedAt) await rm(lockPath, { force: true });
+  const lock = await open(lockPath, "wx").catch(() => null);
+  if (!lock) return;
+  await lock.close();
+  try {
+    const text = await collect();
+    const tmp = `${savedPath}.${process.pid}.tmp`;
+    await writeFile(tmp, text, { mode: 0o600 });
+    await rename(tmp, savedPath);
+  } finally {
+    await rm(lockPath, { force: true });
+  }
+}
+
+const mode = process.argv[2];
+if (mode === "--warm") {
+  if (!(await fresh(10 * 60000))) refreshInBackground();
+} else if (mode === "--refresh") {
+  await refresh();
+} else if (mode !== "--live" && (await fresh(60 * 60000))) {
+  const text = await readFile(savedPath, "utf8");
+  const savedAt = new Date(await mtime(savedPath));
+  const time = savedAt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  console.log(text.replace(/\n/, ` (saved at ${time})\n`));
+  refreshInBackground();
+} else {
+  const text = await collect();
+  console.log(text);
+  await writeFile(savedPath, text, { mode: 0o600 }).catch(() => {});
+}

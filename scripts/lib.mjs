@@ -226,3 +226,9 @@ export function render({ now, done, open, reviews = [], recaps = [], problems = 
   if (problems.length) out.push("", "COULD NOT CHECK", ...problems.map((p) => `- ${oneLine(p, 200)}`));
   return out.join("\n");
 }
+
+/** A saved worklog can be shown again if it was made today, at most `maxAgeMs` ago, and after the settings last changed. */
+export function savedIsFresh({ savedAt, settingsChangedAt = 0, now, maxAgeMs }) {
+  if (!savedAt || savedAt > now.getTime() || savedAt < settingsChangedAt) return false;
+  return now.getTime() - savedAt <= maxAgeMs && savedAt >= dayStart(now).getTime();
+}

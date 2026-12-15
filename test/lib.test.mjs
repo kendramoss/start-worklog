@@ -130,3 +130,15 @@ test("the newest recap is where the user left off, one per session", () => {
 test("problems are reported", () => {
   assert.match(lib.render({ now, done: [], open: [], problems: ["GitHub: offline"] }), /COULD NOT CHECK\n- GitHub: offline/);
 });
+
+test("a saved worklog is reused only if it is from today, recent, and newer than the settings", () => {
+  const t = (h, m = 0, day = 10) => new Date(2026, 2, day, h, m).getTime();
+  const fresh = (savedAt, settingsChangedAt) => lib.savedIsFresh({ savedAt, settingsChangedAt, now, maxAgeMs: 60 * 60000 });
+  assert.equal(fresh(t(8, 30)), true);
+  assert.equal(fresh(t(7, 59)), false); // over an hour old
+  const justAfterMidnight = new Date(2026, 2, 10, 0, 10);
+  assert.equal(lib.savedIsFresh({ savedAt: t(23, 50, 9), now: justAfterMidnight, maxAgeMs: 60 * 60000 }), false); // yesterday: the periods have moved
+  assert.equal(fresh(t(8, 30), t(8, 45)), false); // settings changed since
+  assert.equal(fresh(t(9, 30)), false); // from the future
+  assert.equal(fresh(undefined), false);
+});

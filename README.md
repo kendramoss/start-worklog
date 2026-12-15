@@ -81,9 +81,29 @@ Settings are optional. Create `~/.claude/start-worklog.json`:
 | `folders` | Where to look for local repos, up to two folders deep | Your home folder |
 | `recaps` | Read Claude Code's saved recaps | `true` |
 
+## Speed
+
+Collecting the data takes several seconds. So each run saves its result, and the next run within the hour (and on the same day) shows that saved result at once and refreshes it in the background. The first line says when it was saved.
+
+To have a fresh result ready before you ask, refresh it whenever Claude Code starts. Add this to `~/.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      { "matcher": "startup", "hooks": [
+        { "type": "command", "command": "node ~/.claude/skills/start-worklog/scripts/start-worklog.mjs --warm", "async": true }
+      ] }
+    ]
+  }
+}
+```
+
+`--warm` returns at once and refreshes in the background, at most once every 10 minutes. `--live` skips the saved result.
+
 ## Privacy
 
-The script only reads. It sends search queries to GitHub through `gh` and nothing to any other service. Its output, which includes titles from your private repos and your recaps, goes into your Claude Code session so Claude can summarise it. Nothing is saved.
+The script only reads. It sends search queries to GitHub through `gh` and nothing to any other service. Its output, which includes titles from your private repos and your recaps, goes into your Claude Code session so Claude can summarise it. The last result is saved in `~/.claude/start-worklog-saved.txt`, readable only by you where the system allows, so the next run can show it at once.
 
 ## Without Claude
 
