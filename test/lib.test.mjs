@@ -88,7 +88,7 @@ test("pull request flags", () => {
 test("done and not done stay apart, and nothing is dropped silently", () => {
   const done = Array.from({ length: 15 }, (_, i) => item({ number: i, title: `Done ${i}` }));
   const text = lib.render({ now, done, open: [item({ kind: "pr", title: "Open one", flags: ["checks failing"] })] });
-  const yesterday = text.slice(text.indexOf("YESTERDAY"), text.indexOf("EARLIER THIS WEEK"));
+  const yesterday = text.slice(text.indexOf("== Yesterday"));
   assert.match(yesterday, /DONE \(15\)/);
   assert.match(yesterday, /\+3 more/);
   assert.ok(yesterday.indexOf("Done 1") < yesterday.indexOf("NOT DONE"));
@@ -102,7 +102,7 @@ test("a commit entry can stand for many commits", () => {
 
 test("an empty yesterday points to the last day with finished work", () => {
   const text = lib.render({ now, done: [item({ at: at(6) })], open: [] });
-  assert.match(text, /Nothing finished yesterday\. Last day with finished work: Fri 6 Mar/);
+  assert.match(text, /NOTHING FINISHED YESTERDAY\. Last day with finished work: Fri 6 Mar/);
 });
 
 test("a commit count is never used as the last day with finished work", () => {
@@ -112,7 +112,7 @@ test("a commit count is never used as the last day with finished work", () => {
 
 test("today's recaps are shown even if nothing else happened today", () => {
   const recaps = ["one", "two"].map((s, i) => ({ at: at(10, 7 + i), session: s, title: s, text: `text ${s}` }));
-  assert.match(lib.render({ now, done: [], open: [], recaps }), /TODAY SO FAR[\s\S]*text one/);
+  assert.match(lib.render({ now, done: [], open: [], recaps }), /== Today · Tue 10 Mar ==[\s\S]*text one/);
 });
 
 test("the newest recap is where the user left off, one per session", () => {
@@ -163,4 +163,87 @@ test("the data line carries the word", () => {
   const text = lib.render({ now, done: [item({ number: 4, title: "Fix the cart" })], open: [item({ number: 5, title: "Dark mode" })] });
   assert.match(text, /issue #4 fixed: Fix the cart/);
   assert.match(text, /issue #5 planned: Dark mode/);
+});
+
+test("period headings are plain names with short date ranges", () => {
+  assert.deepEqual(lib.periods(now).map((p) => p.title),
+    ["Today · Tue 10 Mar", "Yesterday · Mon 9 Mar", "This week · 3 – 8 Mar", "This month · 8 Feb – 2 Mar"]);
+});
+
+test("empty lists and periods are left out", () => {
+  const text = lib.render({ now, done: [item({})], open: [] });
+  assert.doesNotMatch(text, /NOT DONE|Nothing|\(0\)|== Today|== This week|== This month/);
+  assert.match(text, /== Yesterday · Mon 9 Mar ==\nDONE \(1\)/);
+});
+
+test("one period on its own", () => {
+  const data = { now, done: [item({ title: "Old one", at: at(4) }), item({ title: "New one" })], open: [] };
+  const week = lib.render(data, "week");
+  assert.match(week, /VIEW: This week only/);
+  assert.match(week, /Old one/);
+  assert.doesNotMatch(week, /New one/);
+  assert.match(lib.render(data, "today"), /== Today · Tue 10 Mar ==\n\(Nothing in this period\)/);
+});
+
+test("the project view lists projects by last change, newest first", () => {
+  const text = lib.render({ now, open: [], done: [
+    item({ project: "Docs", at: at(4) }), item({ project: "Shop", at: at(9) }), item({ project: "Docs", at: at(2) }),
+  ] }, "repos");
+  assert.match(text, /PROJECTS, most recently changed first\n1\. Shop · last changed Mon 9 Mar\n2\. Docs · last changed Wed 4 Mar/);
+  const other = lib.render({ now, open: [], done: [
+    item({ project: "Old", at: new Date(2025, 0, 9).toISOString() }),
+    item({ project: "Counted", kind: "commit", count: 5, at: at(2, 23) }),
+    item({ project: "Both", kind: "commit", count: 5, at: at(2, 23) }), item({ project: "Both", at: at(1) }),
+  ] }, "repos");
+  assert.match(other, /Counted · last changed by Mon 2 Mar\n2\. Both · last changed Sun 1 Mar\n3\. Old · last changed Thu 9 Jan 2025/);
+});
+
+test("+N more links to the rest on GitHub", () => {
+  const done = Array.from({ length: 14 }, (_, i) => item({ number: i, repo: "a/shop" }));
+  const text = lib.render({ now, done, open: [], users: ["sam"] });
+  const link = text.match(/\+2 more (\S+)/)[1];
+  assert.equal(decodeURIComponent(link), "https://github.com/search?type=issues&q=repo:a/shop is:closed closed:2026-03-09..2026-03-09 involves:sam");
+  const p = lib.periods(now)[2];
+  assert.equal(lib.moreLink([item({ kind: "commit", repo: "a/shop" })], true, p, now),
+    "https://github.com/a/shop/commits?since=2026-03-03&until=2026-03-08");
+  assert.equal(lib.moreLink([item({ kind: "local", repo: "shop" })], false, p, now), null);
+});
+
+test("open work shows how long it has waited, oldest first", () => {
+  const open = [
+    item({ title: "Fresh", opened: at(8) }),
+    item({ title: "Old", opened: at(1) }),
+  ];
+  const text = lib.render({ now, done: [], open });
+  assert.match(text, /Old age 9d[\s\S]*Fresh(?! age)/);
+  assert.equal(lib.ageDays(item({ opened: at(10, 1) }), now), 0);
+});
+
+test("a recap naming a skipped repo or owner is left out", () => {
+  assert.ok(lib.mentionsSkipped("Fixed the patrol in acme/robot today", ["acme"]));
+  assert.ok(lib.mentionsSkipped("Worked on robot.", ["acme/robot"]));
+  assert.ok(!lib.mentionsSkipped("Worked on robots", ["acme/robot"]));
+  assert.ok(!lib.mentionsSkipped("acme-labs shop", ["acme"]));
+});
+
+test("a local folder names its files, new ones first, and other branches", () => {
+  const raw = {
+    repo: "a/shop", dir: "/code/shop", unpushed: [],
+    files: ["a.js", "b.js", "c.js", "d.js"].map((path, i) => ({ path, isNew: i === 2, at: 1000 + i })),
+    branches: [
+      { name: "main", current: true, count: 0 },
+      { name: "cart", track: "", count: 2, at: at(9) },
+      { name: "old", track: "[gone]", count: 5, at: at(9) },
+      { name: "merged", track: "", count: 1, at: at(9) },
+    ],
+  };
+  const it = lib.localItem(raw, new Set(["a/shop|merged"]));
+  assert.equal(it.title, "4 files not committed: c.js (new), a.js, b.js, +1 more; 2 commits not pushed on other branches: cart (2)");
+  assert.deepEqual(it.flags, ["not pushed"]);
+  assert.equal(lib.localItem({ ...raw, files: [], branches: [] }), null);
+  assert.equal(lib.localItem({ repo: "a/shop", files: [{ path: "gone.js", at: 0 }], checkedAt: 5000 }).at, new Date(5000).toISOString());
+});
+
+test("a pull request GitHub has not checked yet says so", () => {
+  assert.deepEqual(lib.prFlags({ mergeable: "UNKNOWN" }), ["merge conflict not checked yet"]);
 });
