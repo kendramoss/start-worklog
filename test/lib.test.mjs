@@ -142,3 +142,25 @@ test("a saved worklog is reused only if it is from today, recent, and newer than
   assert.equal(fresh(t(9, 30)), false); // from the future
   assert.equal(fresh(undefined), false);
 });
+
+test("each item says what happened to it", () => {
+  const v = (o, done = true) => lib.verbOf(item(o), done);
+  assert.equal(v({ kind: "pr", title: "Fix the cart" }), "fixed");
+  assert.equal(v({ kind: "pr", title: "Quieter emails", labels: ["bug"] }), "fixed");
+  assert.equal(v({ kind: "pr", title: "Quieter emails" }), "changed");
+  assert.equal(v({ kind: "issue", title: "Card errors are unclear", labels: ["Type: Bug"] }), "fixed");
+  assert.equal(v({ kind: "issue", title: "Add a dark mode" }), "done");
+  assert.equal(v({ kind: "commit", title: "Fix typo" }), "fixed");
+  assert.equal(v({ kind: "commit", title: "Add a page" }), "changed");
+  assert.equal(v({ kind: "commit", count: 5, title: "5 commits" }), "changed");
+  assert.equal(v({ kind: "issue" }, false), "planned");
+  assert.equal(v({ kind: "pr" }, false), "waiting");
+  assert.equal(v({ kind: "local", flags: ["not pushed"] }, false), "not pushed");
+  assert.equal(v({ kind: "local" }, false), "not committed");
+});
+
+test("the data line carries the word", () => {
+  const text = lib.render({ now, done: [item({ number: 4, title: "Fix the cart" })], open: [item({ number: 5, title: "Dark mode" })] });
+  assert.match(text, /issue #4 fixed: Fix the cart/);
+  assert.match(text, /issue #5 planned: Dark mode/);
+});

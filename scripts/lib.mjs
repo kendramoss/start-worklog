@@ -154,7 +154,24 @@ const countKinds = (items) =>
     .map(([n, word]) => plural(n, word))
     .join(", ");
 
-function renderList(items, perProject) {
+const BUG = /\b(bug|defect|regression|security)\b/i;
+const FIX_TITLE = /^\s*(fix|fixes|fixed|hotfix)\b|\bbug\b/i;
+
+/**
+ * One word for what happened to an item, so the worklog does not have to guess.
+ * Done: fixed (a bug label or a "Fix ..." title), changed (other pull requests and commits), done (other issues).
+ * A commit count has no title to read, so it is always changed.
+ * Not done: planned (issue), waiting (pull request), not committed / not pushed (local folder).
+ */
+export function verbOf(item, isDone) {
+  if (item.kind === "local") return item.flags?.includes("not pushed") ? "not pushed" : "not committed";
+  if (!isDone) return item.kind === "pr" ? "waiting" : "planned";
+  const fixed = (item.labels ?? []).some((l) => BUG.test(l)) || (!item.count && FIX_TITLE.test(item.title ?? ""));
+  if (fixed) return "fixed";
+  return item.kind === "issue" ? "done" : "changed";
+}
+
+function renderList(items, perProject, isDone) {
   if (!items.length) return ["- Nothing"];
   const order = Object.keys(KINDS);
   return groupByProject(items).flatMap(([project, all]) => {
@@ -169,7 +186,7 @@ function renderList(items, perProject) {
       `- ${project}: ${countKinds(all)}`,
       ...sorted.slice(0, perProject).map((i) => {
         const flags = i.flags?.length ? ` [${i.flags.join(", ")}]` : "";
-        return `  - ${i.kind}${i.number ? ` #${i.number}` : ""}: ${oneLine(i.title, 140)}${flags}${i.url ? ` ${i.url}` : ""}`;
+        return `  - ${i.kind}${i.number ? ` #${i.number}` : ""} ${verbOf(i, isDone)}: ${oneLine(i.title, 140)}${flags}${i.url ? ` ${i.url}` : ""}`;
       }),
       ...(rest > 0 ? [`  - +${rest} more`] : []),
     ];
@@ -209,8 +226,8 @@ export function render({ now, done, open, reviews = [], recaps = [], problems = 
       const last = done.filter((i) => !i.count).map((i) => i.at).filter((at) => new Date(at) < p.from).sort().at(-1);
       if (last) out.push(`(Nothing finished yesterday. Last day with finished work: ${dayLabel(new Date(last), true)})`);
     }
-    out.push(`DONE (${total(d)})`, ...renderList(d, LIMITS[p.key]));
-    out.push(`NOT DONE, last touched in this period (${o.length})`, ...renderList(o, LIMITS[p.key]));
+    out.push(`DONE (${total(d)})`, ...renderList(d, LIMITS[p.key], true));
+    out.push(`NOT DONE, last touched in this period (${o.length})`, ...renderList(o, LIMITS[p.key], false));
     if (r.length) {
       out.push("SESSION RECAPS (true when written)");
       for (const x of r.slice(0, 8)) out.push(`- ${dayLabel(new Date(x.at))}, ${x.title}: ${oneLine(x.text, 260)}`);

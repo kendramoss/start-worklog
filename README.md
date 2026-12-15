@@ -17,11 +17,14 @@ Start here
 
 Yesterday · Mon 9 Mar
 Done (5)
-- Shop: checkout rebuilt, with clearer card errors (#48, #50)
+- Shop · #48 fixed: card errors are clear
+  - #50 changed: checkout on one page
+  - 2 commits changed
+- Docs · #18 done: install guide
 
 Not done (2)
-- Shop: #52 save the cart between visits, checks failing
-- Docs: 2 commits not pushed
+- Shop · #52 waiting: save the cart between visits, checks failing
+- Docs · 2 commits not pushed
 
 Earlier this week · 3 Mar – 8 Mar
 ...
@@ -52,6 +55,7 @@ To update, run `git pull` in that folder.
 | **Not done** | Your open pull requests and issues, changed files you have not committed, and commits you have not pushed |
 | **Where you left off** | Recaps that Claude Code already saved on your computer |
 
+- Items are grouped by project, one per line, with one word for what happened: fixed (a bug label or a "Fix" title), changed, done, planned (open issue), waiting (open pull request), not committed or not pushed.
 - Each item appears once. The periods do not overlap: "this week" is the 7 days before today, without yesterday, and "this month" is the 30 days before today, without that week.
 - An open item is listed under the day it was last changed on GitHub.
 - An issue closed by one of your pull requests counts as part of that pull request.

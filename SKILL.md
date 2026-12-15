@@ -30,10 +30,15 @@ Use this shape:
 
 ## Yesterday · Sun 13 Dec
 **Done (12)**
-- ...
+- **Shop** · [#48](url) fixed: card errors are clear
+  - [#50](url) changed: checkout on one page
+  - 2 commits changed
+- **Docs** · [#18](url) done: install guide
 
 **Not done (4)**
-- ...
+- **Shop** · [#52](url) waiting: save the cart between visits, checks failing
+  - [#53](url) planned: gift cards
+- **Docs** · 3 files not committed
 
 ## Earlier this week · 7 Dec – 12 Dec
 (same two lists)
@@ -47,9 +52,11 @@ Rules:
 - Keep the whole answer short enough to read in under a minute. Short beats complete: the counts show how much there is.
 - If the data has "TODAY SO FAR", put that section first, in the same shape.
 - Keep Done and Not done apart, always in that order, each with its total from the data in brackets.
-- Yesterday and today: at most 4 bullets in each list. This week: one bullet per project, at most 4. This month: one bullet per project with counts only, and projects with fewer than 5 items joined into one "Others" bullet.
-- One line per bullet, about 15 words. Join related items by what they achieved, for example "**Shop:** checkout rebuilt, card errors fixed (#41, #44)".
-- Start each bullet with the project name in bold. Link at most 3 pull request or issue numbers per bullet, with the number alone as the link text. Do not link commits.
+- Group by project. The project name appears once, in bold, with its first item on the same line after " · ". Each further item of that project is a sub-bullet under it.
+- One item per line: the linked number, then the word the data gives after it (fixed, changed, done, planned, waiting, not committed, not pushed), then a colon and the title in about 8 plain words. Keep flags such as "checks failing" or "merge conflict" at the end of the line. Commits and local folders have no number: write the count and the word, for example "2 commits changed".
+- Today and yesterday: at most 4 item lines in each list. This week: at most 4 projects, 2 item lines each. This month: one line per project with counts only, for example "- **Shop** · 12 pull requests, 4 issues", and projects with fewer than 5 items joined into one "- **Others** · ..." line.
+- When a project has more items than you show, end it with a sub-bullet "+N more", using the counts from the data.
+- Link only pull request and issue numbers, with the number alone as the link text. Do not link commits.
 - If a list is empty, write "- Nothing". If a whole period is empty, replace both lists with one line. For yesterday, write "Nothing finished yesterday" and name the last day with finished work from the data. Do not say nothing is open: open items are listed under the day they last changed.
 - Use the counts as given. Do not add them up again or guess.
 - A recap says what was true when it was written. If GitHub data disagrees, trust GitHub. An item is done only if it is listed under DONE.

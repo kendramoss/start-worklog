@@ -61,9 +61,10 @@ async function gh(args) {
 }
 
 const BASE = "number title url repository{nameWithOwner}";
+const LABELS = "labels(first:10){nodes{name}}";
 const FIELDS = {
-  merged: `...on PullRequest{${BASE} mergedAt closingIssuesReferences(first:20){nodes{number repository{nameWithOwner}}}}`,
-  closed: `...on Issue{${BASE} closedAt stateReason assignees(first:10){nodes{login}}
+  merged: `...on PullRequest{${BASE} ${LABELS} mergedAt closingIssuesReferences(first:20){nodes{number repository{nameWithOwner}}}}`,
+  closed: `...on Issue{${BASE} ${LABELS} closedAt stateReason assignees(first:10){nodes{login}}
     timelineItems(last:1,itemTypes:CLOSED_EVENT){nodes{...on ClosedEvent{actor{login}}}}}`,
   openPr: `...on PullRequest{${BASE} updatedAt isDraft mergeable reviewDecision
     commits(last:1){nodes{commit{statusCheckRollup{state}}}}}`,
@@ -168,6 +169,7 @@ async function settleMergeState(prs) {
 const toItem = (kind, at) => (n) => ({
   kind, at: n[at], number: n.number, title: n.title, url: n.url,
   repo: n.repository.nameWithOwner, flags: kind === "pr" && at === "updatedAt" ? lib.prFlags(n) : [],
+  labels: (n.labels?.nodes ?? []).map((l) => l.name),
 });
 
 async function github() {
